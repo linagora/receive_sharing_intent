@@ -15,20 +15,23 @@ import android.webkit.MimeTypeMap
 
 object FileDirectory {
 
-    /** Sub-folder of the cache dir that holds the copies of shared content, and nothing else. */
+    /**
+     * Sub-folder of the cache dir that holds the copies of shared content, and nothing else.
+     * Must stay equal to `ReceiveSharingIntent.androidSharedFilesFolder` on the Dart side.
+     */
     const val SHARED_FILES_FOLDER = "shared_files"
 
     /**
-     * Get a file path for a shared Uri: a copy of its content in the
-     * [SHARED_FILES_FOLDER] of the cache dir, made from the Uri itself since only
-     * it carries the sender's read grant. The copy is read with the app's own
-     * rights, so a Uri other than a content Uri, or one of the app's own
-     * providers, gives null.
+     * Copy the content behind a shared Uri into the [SHARED_FILES_FOLDER] of the
+     * cache dir and return the path of the copy. The copy is made from the Uri
+     * itself since only it carries the sender's read grant. It is read with the
+     * app's own rights, so a Uri other than a content Uri, or one of the app's
+     * own providers, gives null.
      *
      * @param context The context.
      * @param uri The Uri to read.
      */
-    fun getAbsolutePath(context: Context, uri: Uri): String? {
+    fun copyToSharedFiles(context: Context, uri: Uri): String? {
         // The resolver drops a "<userId>@" prefix, so the check must too.
         val authority = uri.authority?.substringAfterLast('@')
         if (!"content".equals(uri.scheme, ignoreCase = true) || authority.isNullOrEmpty()) return null
@@ -37,12 +40,12 @@ object FileDirectory {
     }
 
     /**
-     * [getAbsolutePath], or null when [uri] cannot be read (no grant, file gone,
+     * [copyToSharedFiles], or null when [uri] cannot be read (no grant, file gone,
      * provider error), so a bad share never crashes the host app.
      */
     fun getReadablePath(context: Context, uri: Uri): String? {
         return try {
-            getAbsolutePath(context, uri)
+            copyToSharedFiles(context, uri)
         } catch (e: Exception) {
             // External input boundary: any provider failure means skip the file.
             Log.w("FileDirectory", "Cannot read shared uri from ${uri.authority}: ${e.javaClass.simpleName}")

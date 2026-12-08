@@ -46,20 +46,20 @@ class FileDirectoryContentUriTest {
     }
 
     @Test
-    fun getAbsolutePath_copiesPlainNameIntoCacheDir() {
+    fun copyToSharedFiles_copiesPlainNameIntoCacheDir() {
         FakeProvider.displayName = "photo.jpg"
 
-        val path = FileDirectory.getAbsolutePath(context, uri)
+        val path = FileDirectory.copyToSharedFiles(context, uri)
 
         assertEquals(File(sharedDir, "photo.jpg").path, path)
         assertTrue(File(path!!).readBytes().contentEquals(content))
     }
 
     @Test
-    fun getAbsolutePath_keepsParentPathNameInsideCacheDir() {
+    fun copyToSharedFiles_keepsParentPathNameInsideCacheDir() {
         FakeProvider.displayName = "../evil.txt"
 
-        val path = FileDirectory.getAbsolutePath(context, uri)
+        val path = FileDirectory.copyToSharedFiles(context, uri)
 
         assertEquals(File(sharedDir, "evil.txt").path, path)
         assertTrue(File(path!!).readBytes().contentEquals(content))
@@ -67,71 +67,71 @@ class FileDirectoryContentUriTest {
     }
 
     @Test
-    fun getAbsolutePath_usesGeneratedNameForParentDirName() {
+    fun copyToSharedFiles_usesGeneratedNameForParentDirName() {
         FakeProvider.displayName = ".."
 
-        assertCopiedToGeneratedName(FileDirectory.getAbsolutePath(context, uri))
+        assertCopiedToGeneratedName(FileDirectory.copyToSharedFiles(context, uri))
     }
 
     @Test
-    fun getAbsolutePath_usesGeneratedNameForInvalidPathName() {
+    fun copyToSharedFiles_usesGeneratedNameForInvalidPathName() {
         FakeProvider.displayName = "a\u0000b.jpg"
 
-        assertCopiedToGeneratedName(FileDirectory.getAbsolutePath(context, uri))
+        assertCopiedToGeneratedName(FileDirectory.copyToSharedFiles(context, uri))
     }
 
     @Test
-    fun getAbsolutePath_usesGeneratedNameForMissingName() {
+    fun copyToSharedFiles_usesGeneratedNameForMissingName() {
         FakeProvider.displayName = null
 
-        assertCopiedToGeneratedName(FileDirectory.getAbsolutePath(context, uri))
+        assertCopiedToGeneratedName(FileDirectory.copyToSharedFiles(context, uri))
     }
 
     @Test
-    fun getAbsolutePath_returnsNullForFileUri() {
+    fun copyToSharedFiles_returnsNullForFileUri() {
         val appFile = File(context.filesDir, "data.bin").apply { writeText("app") }
 
-        assertNull(FileDirectory.getAbsolutePath(context, Uri.fromFile(appFile)))
+        assertNull(FileDirectory.copyToSharedFiles(context, Uri.fromFile(appFile)))
     }
 
     @Test
-    fun getAbsolutePath_returnsNullForContentUriWithoutAuthority() {
-        assertNull(FileDirectory.getAbsolutePath(context, Uri.parse("content:///shared/1")))
+    fun copyToSharedFiles_returnsNullForContentUriWithoutAuthority() {
+        assertNull(FileDirectory.copyToSharedFiles(context, Uri.parse("content:///shared/1")))
     }
 
     @Test
-    fun getAbsolutePath_returnsNullForOwnProvider() {
+    fun copyToSharedFiles_returnsNullForOwnProvider() {
         ownProvider(AUTHORITY)
 
-        assertNull(FileDirectory.getAbsolutePath(context, uri))
+        assertNull(FileDirectory.copyToSharedFiles(context, uri))
         assertFalse(File(sharedDir, "photo.jpg").exists())
     }
 
     @Test
-    fun getAbsolutePath_returnsNullForOwnProviderWithUserId() {
+    fun copyToSharedFiles_returnsNullForOwnProviderWithUserId() {
         ownProvider("other.authority;$AUTHORITY")
         val withUserId = Uri.parse("content://0@$AUTHORITY/shared/1")
         shadowOf(context.contentResolver).registerInputStream(withUserId, ByteArrayInputStream(content))
 
-        assertNull(FileDirectory.getAbsolutePath(context, withUserId))
+        assertNull(FileDirectory.copyToSharedFiles(context, withUserId))
         assertFalse(File(sharedDir, "photo.jpg").exists())
     }
 
     @Test
-    fun getAbsolutePath_replacesLegacyFileNamedLikeSharedFilesFolder() {
+    fun copyToSharedFiles_replacesLegacyFileNamedLikeSharedFilesFolder() {
         sharedDir.deleteRecursively()
         sharedDir.writeText("legacy")
 
-        val path = FileDirectory.getAbsolutePath(context, uri)
+        val path = FileDirectory.copyToSharedFiles(context, uri)
 
         assertEquals(File(sharedDir, "photo.jpg").path, path)
     }
 
     @Test
-    fun getAbsolutePath_copiesIntoSharedFilesFolderOnly() {
+    fun copyToSharedFiles_copiesIntoSharedFilesFolderOnly() {
         sharedDir.deleteRecursively()
 
-        val path = FileDirectory.getAbsolutePath(context, uri)
+        val path = FileDirectory.copyToSharedFiles(context, uri)
 
         assertEquals(File(context.cacheDir, "shared_files/photo.jpg").path, path)
         assertFalse(File(context.cacheDir, "photo.jpg").exists())
