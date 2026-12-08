@@ -1,7 +1,7 @@
 package com.kasem.receive_sharing_intent
 
 import android.content.Context
-import android.database.Cursor
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -15,18 +15,25 @@ import android.webkit.MimeTypeMap
 
 object FileDirectory {
 
+    /** Sub-folder of the cache dir that holds the copies of shared content, and nothing else. */
+    const val SHARED_FILES_FOLDER = "shared_files"
+
     /**
-     * Get a file path for a shared Uri. A content Uri is copied into the cache
-     * dir from the Uri itself, since only it carries the sender's read grant.
+     * Get a file path for a shared Uri: a copy of its content in the
+     * [SHARED_FILES_FOLDER] of the cache dir, made from the Uri itself since only
+     * it carries the sender's read grant. The copy is read with the app's own
+     * rights, so a Uri other than a content Uri, or one of the app's own
+     * providers, gives null.
      *
      * @param context The context.
      * @param uri The Uri to read.
      */
     fun getAbsolutePath(context: Context, uri: Uri): String? {
-        if ("content".equals(uri.scheme, ignoreCase = true)) {
-            return getDataColumn(context, uri, null, null)
-        }
-        return uri.path
+        // The resolver drops a "<userId>@" prefix, so the check must too.
+        val authority = uri.authority?.substringAfterLast('@')
+        if (!"content".equals(uri.scheme, ignoreCase = true) || authority.isNullOrEmpty()) return null
+        if (authority in ownAuthorities(context)) return null
+        return copyToCacheDir(context, uri, null, null)
     }
 
     /**
@@ -43,38 +50,21 @@ object FileDirectory {
         }
     }
 
-    /**
-     * Get the value of the data column for this Uri. This is useful for
-     * MediaStore Uris, and other file-based ContentProviders.
-     *
-     * @param context The context.
-     * @param uri The Uri to query.
-     * @param selection (Optional) Filter used in the query.
-     * @param selectionArgs (Optional) Selection arguments used in the query.
-     * @return The value of the _data column, which is typically a file path.
-     */
-    private fun getDataColumn(context: Context, uri: Uri, selection: String?,
-                              selectionArgs: Array<String>?): String? {
+    @Suppress("DEPRECATION")
+    private fun ownAuthorities(context: Context): Set<String> =
+            context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PROVIDERS)
+                    .providers.orEmpty()
+                    .flatMap { it.authority.orEmpty().split(';') }
+                    .toSet()
 
-        if (uri.authority != null) return copyToCacheDir(context, uri, selection, selectionArgs)
-
-        var cursor: Cursor? = null
-        val column = "_data"
-        val projection = arrayOf(column)
-
-        try {
-            cursor = context.contentResolver.query(uri, projection, selection, selectionArgs, null)
-            if (cursor != null && cursor.moveToFirst()) {
-                val columnIndex = cursor.getColumnIndexOrThrow(column)
-                return cursor.getString(columnIndex)
-            }
-        } finally {
-            cursor?.close()
-        }
-        return null
+    private fun sharedFilesDir(context: Context): File {
+        val folder = File(context.cacheDir, SHARED_FILES_FOLDER)
+        // An earlier version copied shares to the cache root, where one may hold this name.
+        if (folder.isFile) folder.delete()
+        return folder.apply { mkdirs() }
     }
 
-    /** Copy the content behind [uri] into the cache dir; null when it has no readable stream. */
+    /** Copy the content behind [uri] into the shared files folder; null when it has no readable stream. */
     private fun copyToCacheDir(context: Context, uri: Uri, selection: String?,
                                selectionArgs: Array<String>?): String? {
         val targetFile = runCatching { displayNameFile(context, uri, selection, selectionArgs) }.getOrNull()
@@ -90,7 +80,7 @@ object FileDirectory {
         val cursor = context.contentResolver.query(uri, arrayOf(column), selection, selectionArgs, null)
         return cursor?.use {
             if (!it.moveToFirst()) return null
-            cacheFileFor(context.cacheDir, it.getString(it.getColumnIndexOrThrow(column)))
+            cacheFileFor(sharedFilesDir(context), it.getString(it.getColumnIndexOrThrow(column)))
         }
     }
 
@@ -104,7 +94,7 @@ object FileDirectory {
             }
         }
         val type = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
-        return File(context.cacheDir, "${prefix}_${Date().time}.$type")
+        return File(sharedFilesDir(context), "${prefix}_${Date().time}.$type")
     }
 
     private fun copyOrCleanUp(input: InputStream, targetFile: File): String {
@@ -126,7 +116,7 @@ object FileDirectory {
      * [cacheDir]. Only the base name is used, so the result is never a nested
      * or parent path.
      *
-     * @param cacheDir The app cache directory.
+     * @param cacheDir The folder the copy goes into.
      * @param displayName The `_display_name` reported by the content provider.
      * @return The target file, or null if no usable name is left or it is
      * not a valid path.

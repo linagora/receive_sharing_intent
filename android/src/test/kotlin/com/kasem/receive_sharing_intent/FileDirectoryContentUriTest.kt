@@ -34,11 +34,13 @@ class FileDirectoryContentUriTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val uri = Uri.parse("content://$AUTHORITY/shared/1")
     private val content = "shared content".toByteArray()
+    private val sharedDir = File(context.cacheDir, FileDirectory.SHARED_FILES_FOLDER)
 
     @Before
     fun setUp() {
         FakeProvider.displayName = "photo.jpg"
         FakeProvider.queryError = null
+        sharedDir.mkdirs()
         Robolectric.setupContentProvider(FakeProvider::class.java, AUTHORITY)
         shadowOf(context.contentResolver).registerInputStream(uri, ByteArrayInputStream(content))
     }
@@ -49,7 +51,7 @@ class FileDirectoryContentUriTest {
 
         val path = FileDirectory.getAbsolutePath(context, uri)
 
-        assertEquals(File(context.cacheDir, "photo.jpg").path, path)
+        assertEquals(File(sharedDir, "photo.jpg").path, path)
         assertTrue(File(path!!).readBytes().contentEquals(content))
     }
 
@@ -59,9 +61,9 @@ class FileDirectoryContentUriTest {
 
         val path = FileDirectory.getAbsolutePath(context, uri)
 
-        assertEquals(File(context.cacheDir, "evil.txt").path, path)
+        assertEquals(File(sharedDir, "evil.txt").path, path)
         assertTrue(File(path!!).readBytes().contentEquals(content))
-        assertFalse(File(context.cacheDir.parentFile, "evil.txt").exists())
+        assertFalse(File(sharedDir.parentFile, "evil.txt").exists())
     }
 
     @Test
@@ -86,10 +88,60 @@ class FileDirectoryContentUriTest {
     }
 
     @Test
+    fun getAbsolutePath_returnsNullForFileUri() {
+        val appFile = File(context.filesDir, "data.bin").apply { writeText("app") }
+
+        assertNull(FileDirectory.getAbsolutePath(context, Uri.fromFile(appFile)))
+    }
+
+    @Test
+    fun getAbsolutePath_returnsNullForContentUriWithoutAuthority() {
+        assertNull(FileDirectory.getAbsolutePath(context, Uri.parse("content:///shared/1")))
+    }
+
+    @Test
+    fun getAbsolutePath_returnsNullForOwnProvider() {
+        ownProvider(AUTHORITY)
+
+        assertNull(FileDirectory.getAbsolutePath(context, uri))
+        assertFalse(File(sharedDir, "photo.jpg").exists())
+    }
+
+    @Test
+    fun getAbsolutePath_returnsNullForOwnProviderWithUserId() {
+        ownProvider("other.authority;$AUTHORITY")
+        val withUserId = Uri.parse("content://0@$AUTHORITY/shared/1")
+        shadowOf(context.contentResolver).registerInputStream(withUserId, ByteArrayInputStream(content))
+
+        assertNull(FileDirectory.getAbsolutePath(context, withUserId))
+        assertFalse(File(sharedDir, "photo.jpg").exists())
+    }
+
+    @Test
+    fun getAbsolutePath_replacesLegacyFileNamedLikeSharedFilesFolder() {
+        sharedDir.deleteRecursively()
+        sharedDir.writeText("legacy")
+
+        val path = FileDirectory.getAbsolutePath(context, uri)
+
+        assertEquals(File(sharedDir, "photo.jpg").path, path)
+    }
+
+    @Test
+    fun getAbsolutePath_copiesIntoSharedFilesFolderOnly() {
+        sharedDir.deleteRecursively()
+
+        val path = FileDirectory.getAbsolutePath(context, uri)
+
+        assertEquals(File(context.cacheDir, "shared_files/photo.jpg").path, path)
+        assertFalse(File(context.cacheDir, "photo.jpg").exists())
+    }
+
+    @Test
     fun getReadablePath_copiesReadableFile() {
         val path = FileDirectory.getReadablePath(context, uri)
 
-        assertEquals(File(context.cacheDir, "photo.jpg").path, path)
+        assertEquals(File(sharedDir, "photo.jpg").path, path)
         assertTrue(File(path!!).readBytes().contentEquals(content))
     }
 
@@ -108,7 +160,7 @@ class FileDirectoryContentUriTest {
     @Test
     fun getReadablePath_returnsNullWhenStreamIsNull() {
         assertNull(FileDirectory.getReadablePath(context, Uri.parse("content://$AUTHORITY/null-stream/1")))
-        assertFalse(File(context.cacheDir, "photo.jpg").exists())
+        assertFalse(File(sharedDir, "photo.jpg").exists())
     }
 
     @Test
@@ -118,11 +170,11 @@ class FileDirectoryContentUriTest {
 
     @Test
     fun getReadablePath_replacesExistingCacheFile() {
-        File(context.cacheDir, "photo.jpg").writeText("old")
+        File(sharedDir, "photo.jpg").writeText("old")
 
         val path = FileDirectory.getReadablePath(context, uri)
 
-        assertEquals(File(context.cacheDir, "photo.jpg").path, path)
+        assertEquals(File(sharedDir, "photo.jpg").path, path)
         assertTrue(File(path!!).readBytes().contentEquals(content))
         assertNoPartFileLeft()
     }
@@ -131,17 +183,17 @@ class FileDirectoryContentUriTest {
     fun getReadablePath_keepsExistingCacheFileWhenCopyFails() {
         val broken = Uri.parse("content://$AUTHORITY/broken/1")
         shadowOf(context.contentResolver).registerInputStream(broken, FailingInputStream())
-        File(context.cacheDir, "photo.jpg").writeText("old")
+        File(sharedDir, "photo.jpg").writeText("old")
 
         assertNull(FileDirectory.getReadablePath(context, broken))
-        assertEquals("old", File(context.cacheDir, "photo.jpg").readText())
+        assertEquals("old", File(sharedDir, "photo.jpg").readText())
         assertNoPartFileLeft()
     }
 
     @Test
     fun getReadablePath_returnsNullWhenTargetNameIsADirectory() {
         // Non-empty, since macOS lets rename replace an empty directory.
-        val directory = File(context.cacheDir, "photo.jpg").apply { mkdir() }
+        val directory = File(sharedDir, "photo.jpg").apply { mkdir() }
         File(directory, "keep.txt").writeText("keep")
 
         assertNull(FileDirectory.getReadablePath(context, uri))
@@ -177,13 +229,13 @@ class FileDirectoryContentUriTest {
     private fun assertCopiedFromSharedUri(document: Uri) {
         val path = FileDirectory.getReadablePath(context, document)
 
-        assertEquals(File(context.cacheDir, "photo.jpg").path, path)
+        assertEquals(File(sharedDir, "photo.jpg").path, path)
         assertTrue(File(path!!).readBytes().contentEquals(content))
     }
 
     private fun documentUri(documentAuthority: String, documentId: String): Uri {
         Robolectric.setupContentProvider(FakeProvider::class.java, documentAuthority)
-        val component = ComponentName(context.packageName, FakeProvider::class.java.name)
+        val component = ComponentName(SENDER_PACKAGE, FakeProvider::class.java.name)
         shadowOf(context.packageManager).apply {
             addOrUpdateProvider(ProviderInfo().apply {
                 authority = documentAuthority
@@ -200,13 +252,21 @@ class FileDirectoryContentUriTest {
         return document
     }
 
+    private fun ownProvider(authority: String) {
+        shadowOf(context.packageManager).addOrUpdateProvider(ProviderInfo().apply {
+            this.authority = authority
+            packageName = context.packageName
+            name = "OwnProvider"
+        })
+    }
+
     private fun assertNoPartFileLeft() {
-        assertEquals(emptyList<String>(), context.cacheDir.list()!!.filter { it.endsWith(".part") })
+        assertEquals(emptyList<String>(), sharedDir.list()!!.filter { it.endsWith(".part") })
     }
 
     private fun assertCopiedToGeneratedName(path: String?) {
         val file = File(path!!)
-        assertEquals(context.cacheDir.canonicalPath, file.parentFile!!.canonicalPath)
+        assertEquals(sharedDir.canonicalPath, file.parentFile!!.canonicalPath)
         assertTrue(file.name.startsWith("IMG_"))
         assertTrue(file.readBytes().contentEquals(content))
     }
@@ -255,6 +315,7 @@ class FileDirectoryContentUriTest {
     }
 
     private companion object {
+        const val SENDER_PACKAGE = "com.example.sender"
         const val AUTHORITY = "com.kasem.receive_sharing_intent.test"
         const val MEDIA_DOCUMENTS_AUTHORITY = "com.android.providers.media.documents"
         const val EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"

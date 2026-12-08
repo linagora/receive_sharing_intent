@@ -29,7 +29,7 @@ class ReceiveSharingIntentPluginTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val readable = Uri.parse("content://$AUTHORITY/shared/1")
     private val unreadable = Uri.parse("content://$AUTHORITY/missing/1")
-    private val cachedVideo = File(context.cacheDir, "clip.mp4")
+    private val cachedVideo = File(context.cacheDir, "shared_files/clip.mp4")
     private val events = mutableListOf<JSONArray>()
     private val plugin = ReceiveSharingIntentPlugin()
 
@@ -59,6 +59,17 @@ class ReceiveSharingIntentPluginTest {
         assertEquals(1, entries.length())
         assertEquals("unreadable", entries.getJSONObject(0).getString("type"))
         assertEquals(unreadable.toString(), entries.getJSONObject(0).getString("path"))
+    }
+
+    @Test
+    fun send_readableTextFormatUri_reportsCopyAsFileKeepingMimeType() {
+        FileDirectoryContentUriTest.FakeProvider.displayName = "contact.vcf"
+        plugin.onNewIntent(Intent(Intent.ACTION_SEND).setType("text/x-vcard").putExtra(Intent.EXTRA_STREAM, readable))
+
+        val entry = events.single().getJSONObject(0)
+        assertEquals("file", entry.getString("type"))
+        assertEquals("text/x-vcard", entry.getString("mimeType"))
+        assertEquals(File(context.cacheDir, "shared_files/contact.vcf").path, entry.getString("path"))
     }
 
     @Test
@@ -114,6 +125,17 @@ class ReceiveSharingIntentPluginTest {
         assertEquals("<b>hi</b>", entries.getJSONObject(0).getString("path"))
         assertEquals("text", entries.getJSONObject(0).getString("type"))
         assertEquals("text/html", entries.getJSONObject(0).getString("mimeType"))
+    }
+
+    @Test
+    fun send_textOnlyWithFileMimeType_reportsText() {
+        val path = File(context.cacheDir, "shared_files/report.pdf").path
+        plugin.onNewIntent(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_TEXT, path))
+
+        val entry = events.single().getJSONObject(0)
+        assertEquals(path, entry.getString("path"))
+        assertEquals("text", entry.getString("type"))
+        assertEquals("application/pdf", entry.getString("mimeType"))
     }
 
     @Test
