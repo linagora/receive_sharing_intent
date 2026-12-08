@@ -170,6 +170,34 @@ class ReceiveSharingIntentPluginTest {
         assertFalse(entries.getJSONObject(0).has("duration"))
     }
 
+    @Test
+    fun sendMultiple_twoUrisWithSameDisplayName_keepsBothContents() {
+        val second = Uri.parse("content://$AUTHORITY/shared/2")
+        shadowOf(context.contentResolver).registerInputStream(second, ByteArrayInputStream("second".toByteArray()))
+
+        shareImages(readable, second)
+
+        val entries = events.single()
+        val firstPath = entries.getJSONObject(0).getString("path")
+        val secondPath = entries.getJSONObject(1).getString("path")
+        assertTrue("both items point at one copy", firstPath != secondPath)
+        assertEquals("content", File(firstPath).readText())
+        assertEquals("second", File(secondPath).readText())
+    }
+
+    @Test
+    fun send_readableUriWithText_reportsFileThenText() {
+        plugin.onNewIntent(Intent(Intent.ACTION_SEND).setType("image/jpeg")
+                .putExtra(Intent.EXTRA_STREAM, readable)
+                .putExtra(Intent.EXTRA_TEXT, "caption"))
+
+        val entries = events.single()
+        assertEquals(2, entries.length())
+        assertEquals("image", entries.getJSONObject(0).getString("type"))
+        assertEquals("caption", entries.getJSONObject(1).getString("path"))
+        assertEquals("text", entries.getJSONObject(1).getString("type"))
+    }
+
     private fun shareImages(vararg uris: Uri) {
         plugin.onNewIntent(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*")
                 .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(*uris))
