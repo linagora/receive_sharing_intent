@@ -169,14 +169,14 @@ class FileDirectoryContentUriTest {
     }
 
     @Test
-    fun getReadablePath_keepsExistingCacheFileAndCopiesNextToIt() {
+    fun getReadablePath_overwritesCopyOfEarlierShareKeepingName() {
         File(sharedDir, "photo.jpg").writeText("old")
 
         val path = FileDirectory.getReadablePath(context, uri)
 
-        assertEquals(File(sharedDir, "photo (1).jpg").path, path)
+        assertEquals(File(sharedDir, "photo.jpg").path, path)
         assertTrue(File(path!!).readBytes().contentEquals(content))
-        assertEquals("old", File(sharedDir, "photo.jpg").readText())
+        assertFalse(File(sharedDir, "photo (1).jpg").exists())
         assertNoPartFileLeft()
     }
 
@@ -188,18 +188,6 @@ class FileDirectoryContentUriTest {
 
         assertNull(FileDirectory.getReadablePath(context, broken))
         assertEquals("old", File(sharedDir, "photo.jpg").readText())
-        assertNoPartFileLeft()
-    }
-
-    @Test
-    fun getReadablePath_copiesNextToDirectoryWithTargetName() {
-        val directory = File(sharedDir, "photo.jpg").apply { mkdir() }
-        File(directory, "keep.txt").writeText("keep")
-
-        val path = FileDirectory.getReadablePath(context, uri)
-
-        assertEquals(File(sharedDir, "photo (1).jpg").path, path)
-        assertEquals("keep", File(directory, "keep.txt").readText())
         assertNoPartFileLeft()
     }
 

@@ -30,22 +30,23 @@ object FileDirectory {
      *
      * @param context The context.
      * @param uri The Uri to read.
+     * @param taken The copies already made for the same share.
      */
-    fun copyToSharedFiles(context: Context, uri: Uri): String? {
+    fun copyToSharedFiles(context: Context, uri: Uri, taken: MutableSet<File> = mutableSetOf()): String? {
         // The resolver drops a "<userId>@" prefix, so the check must too.
         val authority = uri.authority?.substringAfterLast('@')
         if (!"content".equals(uri.scheme, ignoreCase = true) || authority.isNullOrEmpty()) return null
         if (authority in ownAuthorities(context)) return null
-        return copyToCacheDir(context, uri, null, null)
+        return copyToCacheDir(context, uri, taken)
     }
 
     /**
      * [copyToSharedFiles], or null when [uri] cannot be read (no grant, file gone,
      * provider error), so a bad share never crashes the host app.
      */
-    fun getReadablePath(context: Context, uri: Uri): String? {
+    fun getReadablePath(context: Context, uri: Uri, taken: MutableSet<File> = mutableSetOf()): String? {
         return try {
-            copyToSharedFiles(context, uri)
+            copyToSharedFiles(context, uri, taken)
         } catch (e: Exception) {
             // External input boundary: any provider failure means skip the file.
             Log.w("FileDirectory", "Cannot read shared uri from ${uri.authority}: ${e.javaClass.simpleName}")
@@ -68,19 +69,18 @@ object FileDirectory {
     }
 
     /** Copy the content behind [uri] into the shared files folder; null when it has no readable stream. */
-    private fun copyToCacheDir(context: Context, uri: Uri, selection: String?,
-                               selectionArgs: Array<String>?): String? {
-        val targetFile = freeFileFor(runCatching { displayNameFile(context, uri, selection, selectionArgs) }.getOrNull()
-                ?: generatedNameFile(context, uri))
+    private fun copyToCacheDir(context: Context, uri: Uri, taken: MutableSet<File>): String? {
+        val targetFile = freeFileFor(runCatching { displayNameFile(context, uri) }.getOrNull()
+                ?: generatedNameFile(context, uri), taken)
+        taken += targetFile
         // A null stream means nothing was copied, so there is no file to report.
         val input = context.contentResolver.openInputStream(uri) ?: return null
         return copyOrCleanUp(input, targetFile)
     }
 
-    private fun displayNameFile(context: Context, uri: Uri, selection: String?,
-                                selectionArgs: Array<String>?): File? {
+    private fun displayNameFile(context: Context, uri: Uri): File? {
         val column = "_display_name"
-        val cursor = context.contentResolver.query(uri, arrayOf(column), selection, selectionArgs, null)
+        val cursor = context.contentResolver.query(uri, arrayOf(column), null, null, null)
         return cursor?.use {
             if (!it.moveToFirst()) return null
             cacheFileFor(sharedFilesDir(context), it.getString(it.getColumnIndexOrThrow(column)))
@@ -101,16 +101,16 @@ object FileDirectory {
     }
 
     /**
-     * [file], or the first free `name (n).ext` next to it, so a copy never
-     * overwrites another one still referenced by a share.
+     * [file], or the first `name (n).ext` next to it not in [taken], so two copies
+     * of one share stay apart while a later share overwrites, keeping its name.
      */
-    internal fun freeFileFor(file: File): File {
-        if (!file.exists()) return file
+    internal fun freeFileFor(file: File, taken: Set<File>): File {
+        if (file !in taken) return file
         val base = file.nameWithoutExtension
         val extension = file.extension.let { if (it.isEmpty()) "" else ".$it" }
         return generateSequence(1) { it + 1 }
                 .map { File(file.parentFile, "$base ($it)$extension") }
-                .first { !it.exists() }
+                .first { it !in taken }
     }
 
     private fun copyOrCleanUp(input: InputStream, targetFile: File): String {

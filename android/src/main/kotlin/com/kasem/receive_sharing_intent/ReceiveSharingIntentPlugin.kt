@@ -140,9 +140,10 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
             Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = intent.parcelableArrayList<Uri>(Intent.EXTRA_STREAM)
                 val mimeTypes = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)
+                val taken = mutableSetOf<File>()
 
                 uris?.flatMapIndexed { index, uri ->
-                    toJsonObjects(uri, null, mimeTypes?.getOrNull(index))
+                    toJsonObjects(uri, null, mimeTypes?.getOrNull(index), taken)
                 }?.let { JSONArray(it) }
             }
 
@@ -151,9 +152,10 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
     }
 
     // content can only be uri or string; an unreadable uri is reported, never dropped silently
-    private fun toJsonObjects(uri: Uri?, text: String?, mimeType: String?): List<JSONObject> {
+    private fun toJsonObjects(uri: Uri?, text: String?, mimeType: String?,
+                              taken: MutableSet<File> = mutableSetOf()): List<JSONObject> {
         val fileObject = uri?.let {
-            FileDirectory.getReadablePath(applicationContext, it)?.let { path -> fileJsonObject(path, mimeType) }
+            FileDirectory.getReadablePath(applicationContext, it, taken)?.let { path -> fileJsonObject(path, mimeType) }
                     ?: unreadableJsonObject(it, mimeType)
         }
         // Next to a file the mime type is the file's, so the text, such as a caption, gets its own.

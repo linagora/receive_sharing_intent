@@ -186,6 +186,20 @@ class ReceiveSharingIntentPluginTest {
     }
 
     @Test
+    fun sendMultiple_sameDisplayNameAsEarlierShare_overwritesKeepingName() {
+        shareImages(readable)
+        val second = Uri.parse("content://$AUTHORITY/shared/2")
+        shadowOf(context.contentResolver).registerInputStream(second, ByteArrayInputStream("second".toByteArray()))
+
+        shareImages(second)
+
+        val earlierPath = events[0].getJSONObject(0).getString("path")
+        val laterPath = events[1].getJSONObject(0).getString("path")
+        assertEquals(earlierPath, laterPath)
+        assertEquals("second", File(laterPath).readText())
+    }
+
+    @Test
     fun send_readableUriWithText_reportsFileThenText() {
         plugin.onNewIntent(Intent(Intent.ACTION_SEND).setType("image/jpeg")
                 .putExtra(Intent.EXTRA_STREAM, readable)

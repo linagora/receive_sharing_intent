@@ -59,20 +59,20 @@ class FileDirectoryTest {
     }
 
     @Test
-    fun freeFileFor_keepsFreeName() {
-        assertEquals(File(tmp.root, "photo.jpg"), FileDirectory.freeFileFor(File(tmp.root, "photo.jpg")))
+    fun freeFileFor_keepsNameNotTakenBySameShare() {
+        tmp.newFile("photo.jpg")
+        assertEquals(File(tmp.root, "photo.jpg"), FileDirectory.freeFileFor(File(tmp.root, "photo.jpg"), emptySet()))
     }
 
     @Test
-    fun freeFileFor_suffixesTakenName() {
-        tmp.newFile("photo.jpg")
-        tmp.newFile("photo (1).jpg")
-        assertEquals(File(tmp.root, "photo (2).jpg"), FileDirectory.freeFileFor(File(tmp.root, "photo.jpg")))
+    fun freeFileFor_suffixesNameTakenBySameShare() {
+        val taken = setOf(File(tmp.root, "photo.jpg"), File(tmp.root, "photo (1).jpg"))
+        assertEquals(File(tmp.root, "photo (2).jpg"), FileDirectory.freeFileFor(File(tmp.root, "photo.jpg"), taken))
     }
 
     @Test
     fun freeFileFor_suffixesTakenNameWithoutExtension() {
-        tmp.newFile("notes")
-        assertEquals(File(tmp.root, "notes (1)"), FileDirectory.freeFileFor(File(tmp.root, "notes")))
+        val taken = setOf(File(tmp.root, "notes"))
+        assertEquals(File(tmp.root, "notes (1)"), FileDirectory.freeFileFor(File(tmp.root, "notes"), taken))
     }
 }
