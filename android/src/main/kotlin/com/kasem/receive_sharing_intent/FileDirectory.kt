@@ -70,8 +70,8 @@ object FileDirectory {
     /** Copy the content behind [uri] into the shared files folder; null when it has no readable stream. */
     private fun copyToCacheDir(context: Context, uri: Uri, selection: String?,
                                selectionArgs: Array<String>?): String? {
-        val targetFile = runCatching { displayNameFile(context, uri, selection, selectionArgs) }.getOrNull()
-                ?: generatedNameFile(context, uri)
+        val targetFile = freeFileFor(runCatching { displayNameFile(context, uri, selection, selectionArgs) }.getOrNull()
+                ?: generatedNameFile(context, uri))
         // A null stream means nothing was copied, so there is no file to report.
         val input = context.contentResolver.openInputStream(uri) ?: return null
         return copyOrCleanUp(input, targetFile)
@@ -98,6 +98,19 @@ object FileDirectory {
         }
         val type = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
         return File(sharedFilesDir(context), "${prefix}_${Date().time}.$type")
+    }
+
+    /**
+     * [file], or the first free `name (n).ext` next to it, so a copy never
+     * overwrites another one still referenced by a share.
+     */
+    internal fun freeFileFor(file: File): File {
+        if (!file.exists()) return file
+        val base = file.nameWithoutExtension
+        val extension = file.extension.let { if (it.isEmpty()) "" else ".$it" }
+        return generateSequence(1) { it + 1 }
+                .map { File(file.parentFile, "$base ($it)$extension") }
+                .first { !it.exists() }
     }
 
     private fun copyOrCleanUp(input: InputStream, targetFile: File): String {

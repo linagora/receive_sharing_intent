@@ -152,12 +152,13 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
 
     // content can only be uri or string; an unreadable uri is reported, never dropped silently
     private fun toJsonObjects(uri: Uri?, text: String?, mimeType: String?): List<JSONObject> {
-        val path = uri?.let { FileDirectory.getReadablePath(applicationContext, it) }
-        if (path != null) return listOf(fileJsonObject(path, mimeType))
-        val unreadable = uri?.let { unreadableJsonObject(it, mimeType) }
-        // The file was unreadable and only the text is left: it is text, whatever the file was.
+        val fileObject = uri?.let {
+            FileDirectory.getReadablePath(applicationContext, it)?.let { path -> fileJsonObject(path, mimeType) }
+                    ?: unreadableJsonObject(it, mimeType)
+        }
+        // Next to a file the mime type is the file's, so the text, such as a caption, gets its own.
         val textObject = text?.let { textJsonObject(it, if (uri != null) "text/plain" else mimeType) }
-        return listOfNotNull(unreadable, textObject)
+        return listOfNotNull(fileObject, textObject)
     }
 
     private fun fileJsonObject(path: String, mimeType: String?): JSONObject {
