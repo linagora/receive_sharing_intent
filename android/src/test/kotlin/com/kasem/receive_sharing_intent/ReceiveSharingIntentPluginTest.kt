@@ -29,7 +29,7 @@ class ReceiveSharingIntentPluginTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val readable = Uri.parse("content://$AUTHORITY/shared/1")
     private val unreadable = Uri.parse("content://$AUTHORITY/missing/1")
-    private val cachedVideo = File(context.cacheDir, "clip.mp4")
+    private val cachedVideo = File(context.cacheDir, "shared_files/clip.mp4")
     private val events = mutableListOf<JSONArray>()
     private val plugin = ReceiveSharingIntentPlugin()
 
@@ -59,6 +59,17 @@ class ReceiveSharingIntentPluginTest {
         assertEquals(1, entries.length())
         assertEquals("unreadable", entries.getJSONObject(0).getString("type"))
         assertEquals(unreadable.toString(), entries.getJSONObject(0).getString("path"))
+    }
+
+    @Test
+    fun send_readableTextFormatUri_reportsCopyAsFileKeepingMimeType() {
+        FileDirectoryContentUriTest.FakeProvider.displayName = "contact.vcf"
+        plugin.onNewIntent(Intent(Intent.ACTION_SEND).setType("text/x-vcard").putExtra(Intent.EXTRA_STREAM, readable))
+
+        val entry = events.single().getJSONObject(0)
+        assertEquals("file", entry.getString("type"))
+        assertEquals("text/x-vcard", entry.getString("mimeType"))
+        assertEquals(File(context.cacheDir, "shared_files/contact.vcf").path, entry.getString("path"))
     }
 
     @Test
@@ -117,6 +128,17 @@ class ReceiveSharingIntentPluginTest {
     }
 
     @Test
+    fun send_textOnlyWithFileMimeType_reportsText() {
+        val path = File(context.cacheDir, "shared_files/report.pdf").path
+        plugin.onNewIntent(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_TEXT, path))
+
+        val entry = events.single().getJSONObject(0)
+        assertEquals(path, entry.getString("path"))
+        assertEquals("text", entry.getString("type"))
+        assertEquals("application/pdf", entry.getString("mimeType"))
+    }
+
+    @Test
     @Config(sdk = [34]) // getScaledFrameAtTime needs API 27, the default test SDK is minSdk 19
     fun send_video_reportsThumbnailAndDuration() {
         val video = DataSource.toDataSource(cachedVideo.path)
@@ -146,6 +168,48 @@ class ReceiveSharingIntentPluginTest {
         assertEquals(cachedVideo.path, entries.getJSONObject(0).getString("path"))
         assertFalse(entries.getJSONObject(0).has("thumbnail"))
         assertFalse(entries.getJSONObject(0).has("duration"))
+    }
+
+    @Test
+    fun sendMultiple_twoUrisWithSameDisplayName_keepsBothContents() {
+        val second = Uri.parse("content://$AUTHORITY/shared/2")
+        shadowOf(context.contentResolver).registerInputStream(second, ByteArrayInputStream("second".toByteArray()))
+
+        shareImages(readable, second)
+
+        val entries = events.single()
+        val firstPath = entries.getJSONObject(0).getString("path")
+        val secondPath = entries.getJSONObject(1).getString("path")
+        assertTrue("both items point at one copy", firstPath != secondPath)
+        assertEquals("content", File(firstPath).readText())
+        assertEquals("second", File(secondPath).readText())
+    }
+
+    @Test
+    fun sendMultiple_sameDisplayNameAsEarlierShare_overwritesKeepingName() {
+        shareImages(readable)
+        val second = Uri.parse("content://$AUTHORITY/shared/2")
+        shadowOf(context.contentResolver).registerInputStream(second, ByteArrayInputStream("second".toByteArray()))
+
+        shareImages(second)
+
+        val earlierPath = events[0].getJSONObject(0).getString("path")
+        val laterPath = events[1].getJSONObject(0).getString("path")
+        assertEquals(earlierPath, laterPath)
+        assertEquals("second", File(laterPath).readText())
+    }
+
+    @Test
+    fun send_readableUriWithText_reportsFileThenText() {
+        plugin.onNewIntent(Intent(Intent.ACTION_SEND).setType("image/jpeg")
+                .putExtra(Intent.EXTRA_STREAM, readable)
+                .putExtra(Intent.EXTRA_TEXT, "caption"))
+
+        val entries = events.single()
+        assertEquals(2, entries.length())
+        assertEquals("image", entries.getJSONObject(0).getString("type"))
+        assertEquals("caption", entries.getJSONObject(1).getString("path"))
+        assertEquals("text", entries.getJSONObject(1).getString("type"))
     }
 
     private fun shareImages(vararg uris: Uri) {

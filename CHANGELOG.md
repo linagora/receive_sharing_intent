@@ -1,3 +1,13 @@
+## Unreleased
+
+* Android: shared content is copied into its own cache sub-folder, `shared_files`, exposed to Dart as `ReceiveSharingIntent.androidSharedFilesFolder`. Every file reported is a copy directly inside it.
+* Android: only `content://` uris are read. A `file://` uri, a content uri without authority, or a uri of one of the app's own providers is reported as `unreadable`.
+* Android: the `_data` column of a content provider is no longer read, so a provider can no longer make the plugin report a path of its choosing.
+* Android: a copy of a text-format file (.vcf, .ics, ...) is reported as `file`, keeping its mime type. Shared text (`EXTRA_TEXT`) is always reported as `text`, whatever the intent's mime type.
+* Android: `FileDirectory.getAbsolutePath` is renamed `copyToSharedFiles`.
+* Android: two files with the same name in one share stay two files: the second gets a ` (n)` suffix. A later share still overwrites an earlier copy of the same name.
+* Android: a `SEND` with both a file (`EXTRA_STREAM`) and text (`EXTRA_TEXT`) reports the file then the text, so a caption is no longer dropped.
+
 ## 1.8.1
 
 * Fixed sharing not working on iOS 18

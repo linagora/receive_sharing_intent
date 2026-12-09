@@ -14,6 +14,11 @@ abstract class ReceiveSharingIntent extends PlatformInterface {
 
   static final Object _token = Object();
 
+  /// Name of the cache sub-folder (`getCacheDir()/<name>`) where the Android
+  /// plugin copies shared content. Every shared file reported on Android is a
+  /// copy directly inside it, so a host app can trust only paths in this folder.
+  static const String androidSharedFilesFolder = 'shared_files';
+
   static ReceiveSharingIntent _instance = ReceiveSharingIntentMobile();
 
   /// The default instance of [ReceiveSharingIntent] to use.

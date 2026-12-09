@@ -57,4 +57,22 @@ class FileDirectoryTest {
     fun cacheFileFor_rejectsMissingName() {
         assertNull(FileDirectory.cacheFileFor(tmp.root, null))
     }
+
+    @Test
+    fun freeFileFor_keepsNameNotTakenBySameShare() {
+        tmp.newFile("photo.jpg")
+        assertEquals(File(tmp.root, "photo.jpg"), FileDirectory.freeFileFor(File(tmp.root, "photo.jpg"), emptySet()))
+    }
+
+    @Test
+    fun freeFileFor_suffixesNameTakenBySameShare() {
+        val taken = setOf(File(tmp.root, "photo.jpg"), File(tmp.root, "photo (1).jpg"))
+        assertEquals(File(tmp.root, "photo (2).jpg"), FileDirectory.freeFileFor(File(tmp.root, "photo.jpg"), taken))
+    }
+
+    @Test
+    fun freeFileFor_suffixesTakenNameWithoutExtension() {
+        val taken = setOf(File(tmp.root, "notes"))
+        assertEquals(File(tmp.root, "notes (1)"), FileDirectory.freeFileFor(File(tmp.root, "notes"), taken))
+    }
 }
