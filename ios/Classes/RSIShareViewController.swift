@@ -7,6 +7,7 @@
 
 import UIKit
 import Social
+import Intents
 import MobileCoreServices
 import Photos
 
@@ -245,6 +246,11 @@ open class RSIShareViewController: SLComposeServiceViewController {
     
     // Save shared media and redirect to host app
     private func saveAndRedirect(message: String? = nil) {
+        // The chat picked in the share sheet is saved with the items of its own share.
+        if #available(iOS 13.0, *) {
+            let conversationId = (extensionContext?.intent as? INSendMessageIntent)?.conversationIdentifier
+            sharedMedia.forEach { $0.conversationId = conversationId }
+        }
         let userDefaults = UserDefaults(suiteName: appGroupId)
         userDefaults?.set(toData(data: sharedMedia), forKey: kUserDefaultsKey)
         userDefaults?.set(message, forKey: kUserDefaultsMessageKey)

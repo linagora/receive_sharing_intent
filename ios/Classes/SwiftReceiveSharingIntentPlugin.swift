@@ -116,6 +116,9 @@ public class SwiftReceiveSharingIntentPlugin: NSObject, FlutterPlugin, FlutterSt
         
         let message = userDefaults?.string(forKey: kUserDefaultsMessageKey)
         if let json = userDefaults?.object(forKey: kUserDefaultsKey) as? Data {
+            // Read once: opening the url again must not deliver the same share again.
+            userDefaults?.removeObject(forKey: kUserDefaultsKey)
+            userDefaults?.removeObject(forKey: kUserDefaultsMessageKey)
             let sharedArray = decode(data: json)
             let sharedMediaFiles: [SharedMediaFile] = sharedArray.compactMap {
                 guard let path = $0.type == .text || $0.type == .url ? $0.path
@@ -129,6 +132,7 @@ public class SwiftReceiveSharingIntentPlugin: NSObject, FlutterPlugin, FlutterSt
                     thumbnail: getAbsolutePath(for: $0.thumbnail),
                     duration: $0.duration,
                     message: message,
+                    conversationId: $0.conversationId,
                     type: $0.type
                 )
             }
@@ -209,6 +213,7 @@ public class SharedMediaFile: Codable {
     var thumbnail: String? // video thumbnail
     var duration: Double? // video duration in milliseconds
     var message: String? // post message
+    var conversationId: String? // chat picked in the share sheet
     var type: SharedMediaType
     
     
@@ -218,12 +223,14 @@ public class SharedMediaFile: Codable {
         thumbnail: String? = nil,
         duration: Double? = nil,
         message: String?=nil,
+        conversationId: String? = nil,
         type: SharedMediaType) {
             self.path = path
             self.mimeType = mimeType
             self.thumbnail = thumbnail
             self.duration = duration
             self.message = message
+            self.conversationId = conversationId
             self.type = type
         }
 }

@@ -61,7 +61,7 @@ object FileDirectory {
                     .flatMap { it.authority.orEmpty().split(';') }
                     .toSet()
 
-    private fun sharedFilesDir(context: Context): File {
+    internal fun sharedFilesDir(context: Context): File {
         val folder = File(context.cacheDir, SHARED_FILES_FOLDER)
         // An earlier version copied shares to the cache root, where one may hold this name.
         if (folder.isFile) folder.delete()

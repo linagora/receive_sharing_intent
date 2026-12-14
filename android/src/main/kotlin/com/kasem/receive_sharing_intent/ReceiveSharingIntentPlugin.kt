@@ -7,6 +7,8 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMetadataRetriever.METADATA_KEY_DURATION
 import android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Parcelable
 import android.os.Build
 import android.util.Log
@@ -25,16 +27,36 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLConnection
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 private const val MESSAGES_CHANNEL = "receive_sharing_intent/messages"
 private const val EVENTS_CHANNEL_MEDIA = "receive_sharing_intent/events-media"
 private const val EVENTS_CHANNEL_TEXT = "receive_sharing_intent/events-text"
 
-class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandler,
-        EventChannel.StreamHandler, NewIntentListener {
+private val SHARE_ACTIONS = setOf(
+        Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_SENDTO)
+
+// Copies and thumbnails run on `executor` (one thread, so shares keep their order); every field
+// below is touched on the main thread only, the results come back through `main`.
+class ReceiveSharingIntentPlugin internal constructor(private val executor: ExecutorService) :
+        FlutterPlugin, ActivityAware, MethodCallHandler, EventChannel.StreamHandler, NewIntentListener {
+
+    constructor() : this(Executors.newSingleThreadExecutor())
+
+    private val main = Handler(Looper.getMainLooper())
 
     private var initialMedia: JSONArray? = null
     private var latestMedia: JSONArray? = null
+
+    // Copies of initial intents still running, the getInitialMedia calls held until they are done,
+    // and a stamp that `reset` moves so that a copy it cancelled is ignored when it ends.
+    private var pendingInitial = 0
+    private val waitingInitial = mutableListOf<Result>()
+    private var initialStamp = 0
+    private var released = false
+
+    private class Shared(val media: JSONArray?)
 
     private var eventSinkMedia: EventChannel.EventSink? = null
 
@@ -58,6 +80,9 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        released = true
+        waitingInitial.clear() // the engine is gone, nobody reads an answer
+        executor.shutdownNow()
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -70,10 +95,14 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
 
     override fun onMethodCall(call: MethodCall, result: Result) {
         when (call.method) {
-            "getInitialMedia" -> result.success(initialMedia?.toString())
+            "getInitialMedia" ->
+                if (pendingInitial > 0) waitingInitial.add(result) else result.success(initialMedia?.toString())
             "reset" -> {
+                initialStamp++
+                pendingInitial = 0
                 initialMedia = null
                 latestMedia = null
+                answerWaitingInitial()
                 result.success(null)
             }
 
@@ -82,48 +111,72 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
     }
 
     private fun handleIntent(intent: Intent, initial: Boolean) {
-        when {
-            // Sharing or opening media (image, video, text, file)
-            intent.type != null && (
-                    intent.action == Intent.ACTION_VIEW
-                            || intent.action == Intent.ACTION_SEND
-                            || intent.action == Intent.ACTION_SEND_MULTIPLE) -> {
-
-                val value = getMediaUris(intent)
-                if (initial) initialMedia = value
-                latestMedia = value
-                eventSinkMedia?.success(latestMedia?.toString())
+        // A plain launch has nothing to copy: getInitialMedia must not wait for it.
+        if (released || intent.action !in SHARE_ACTIONS) return
+        // Recents starts the app again with the old share: it was already handled.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val shared = Intent(intent) // the thread of the copy never reads the activity's own intent
+        val stamp = initialStamp
+        if (initial) pendingInitial++
+        executor.execute {
+            val outcome = try {
+                readShare(shared)
+            } catch (e: Exception) {
+                Log.w("ReceiveSharingIntent", "Cannot read share: ${e.javaClass.simpleName}")
+                null
             }
-
-            // Opening URL
-            intent.action == Intent.ACTION_VIEW -> {
-                val value = JSONArray(
-                        listOf(JSONObject()
-                                .put("path", intent.dataString)
-                                .put("type", MediaType.URL.value))
-                )
-                if (initial) initialMedia = value
-                latestMedia = value
-                eventSinkMedia?.success(latestMedia?.toString())
-            }
-
-            // Opening email contact
-            intent.scheme?.startsWith("mailto") == true &&
-                    intent.action == Intent.ACTION_SENDTO -> {
-                val value = JSONArray(
-                        listOf(JSONObject()
-                                .put("path", intent.data?.schemeSpecificPart)
-                                .put("type", MediaType.MAILTO.value))
-                )
-                if (initial) initialMedia = value
-                latestMedia = value
-                eventSinkMedia?.success(latestMedia?.toString())
-            }
+            main.post { deliver(outcome, initial, stamp) }
         }
+    }
+
+    private fun deliver(shared: Shared?, initial: Boolean, stamp: Int) {
+        if (released) return
+        // The initial intent is read with getInitialMedia, never sent on the stream.
+        if (initial && stamp != initialStamp) return // reset cancelled this copy
+        if (shared != null) {
+            if (initial) initialMedia = shared.media
+            latestMedia = shared.media
+            if (!initial) eventSinkMedia?.success(latestMedia?.toString())
+        }
+        if (initial && --pendingInitial == 0) answerWaitingInitial()
+    }
+
+    private fun answerWaitingInitial() {
+        val results = waitingInitial.toList()
+        waitingInitial.clear()
+        results.forEach { it.success(initialMedia?.toString()) }
+    }
+
+    // Runs on the executor; null when the intent is no share.
+    private fun readShare(intent: Intent): Shared? = when {
+        // Sharing or opening media (image, video, text, file)
+        intent.type != null && (
+                intent.action == Intent.ACTION_VIEW
+                        || intent.action == Intent.ACTION_SEND
+                        || intent.action == Intent.ACTION_SEND_MULTIPLE) -> Shared(getMediaUris(intent))
+
+        // Opening URL
+        intent.action == Intent.ACTION_VIEW -> Shared(JSONArray(
+                listOf(JSONObject()
+                        .put("path", intent.dataString)
+                        .put("type", MediaType.URL.value))
+        ))
+
+        // Opening email contact
+        intent.scheme?.startsWith("mailto") == true &&
+                intent.action == Intent.ACTION_SENDTO -> Shared(JSONArray(
+                listOf(JSONObject()
+                        .put("path", intent.data?.schemeSpecificPart)
+                        .put("type", MediaType.MAILTO.value))
+        ))
+
+        else -> null
     }
 
     private fun getMediaUris(intent: Intent?): JSONArray? {
         if (intent == null) return null
+        // The chat picked in the share sheet (direct share) travels with every item of its share.
+        val conversationId = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
 
         return when (intent.action) {
             Intent.ACTION_VIEW -> {
@@ -134,7 +187,7 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
             Intent.ACTION_SEND -> {
                 val uri = intent.parcelable<Uri>(Intent.EXTRA_STREAM)
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                JSONArray(toJsonObjects(uri, text, intent.type))
+                JSONArray(toJsonObjects(uri, text, intent.type).onEach { it.put("conversationId", conversationId) })
             }
 
             Intent.ACTION_SEND_MULTIPLE -> {
@@ -144,7 +197,7 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
 
                 uris?.flatMapIndexed { index, uri ->
                     toJsonObjects(uri, null, mimeTypes?.getOrNull(index), taken)
-                }?.let { JSONArray(it) }
+                }?.onEach { it.put("conversationId", conversationId) }?.let { JSONArray(it) }
             }
 
             else -> null
@@ -206,7 +259,8 @@ class ReceiveSharingIntentPlugin : FlutterPlugin, ActivityAware, MethodCallHandl
         val duration = retriever.extractMetadata(METADATA_KEY_DURATION)?.toLongOrNull()
         val bitmap = retriever.getScaledFrameAtTime(-1, OPTION_CLOSEST_SYNC, 360, 360)
         if (bitmap == null) return Pair(null, null)
-        val targetFile = File(applicationContext.cacheDir, "${File(path).name}.png")
+        // A name nobody has yet, in the folder of the copies: it never replaces a shared file.
+        val targetFile = File.createTempFile("thumbnail_", ".png", FileDirectory.sharedFilesDir(applicationContext))
         FileOutputStream(targetFile).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }

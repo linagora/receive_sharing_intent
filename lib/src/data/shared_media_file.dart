@@ -21,6 +21,10 @@ class SharedMediaFile {
   /// Post message iOS ONLY
   final String? message;
 
+  /// The chat picked in the system share sheet, if any: the id of the shortcut on
+  /// Android, the conversation identifier of the message intent on iOS
+  final String? conversationId;
+
   SharedMediaFile({
     required this.path,
     required this.type,
@@ -28,6 +32,7 @@ class SharedMediaFile {
     this.duration,
     this.mimeType,
     this.message,
+    this.conversationId,
   });
 
   SharedMediaFile.fromMap(Map<String, dynamic> json)
@@ -36,7 +41,8 @@ class SharedMediaFile {
         duration = json['duration'],
         type = SharedMediaType.fromValue(json['type']),
         mimeType = json['mimeType'],
-        message = json['message'];
+        message = json['message'],
+        conversationId = json['conversationId'];
 
   Map<String, dynamic> toMap() {
     return {
@@ -46,6 +52,7 @@ class SharedMediaFile {
       'type': type.value,
       'mimeType': mimeType,
       'message': message,
+      'conversationId': conversationId,
     };
   }
 }

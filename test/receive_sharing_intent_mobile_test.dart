@@ -72,6 +72,26 @@ void main() {
     expect(file.type, SharedMediaType.unreadable);
   });
 
+  test('SharedMediaFile carries the chat picked in the share sheet', () {
+    final file = SharedMediaFile.fromMap({
+      'path': 'a.jpg',
+      'type': 'image',
+      'conversationId': '!room:server',
+    });
+    final without = SharedMediaFile.fromMap({'path': 'a.jpg', 'type': 'image'});
+
+    expect(file.conversationId, '!room:server');
+    expect(without.conversationId, isNull);
+    expect(
+      SharedMediaFile(
+        path: 'a.jpg',
+        type: SharedMediaType.image,
+        conversationId: '!room:server',
+      ).toMap()['conversationId'],
+      '!room:server',
+    );
+  });
+
   test('getMediaStream', () async {
     final expectedMediaFiles = [
       SharedMediaFile(path: 'path1', type: SharedMediaType.image),
